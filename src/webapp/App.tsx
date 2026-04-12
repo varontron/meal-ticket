@@ -1563,6 +1563,7 @@ function App() {
 
         {!loading && !error && weeks.length > 0 && (
           <PlannerTable
+            weekStartDay={weekStartDay}
             onNavigateToAdjustments={(date) => {
               navigate(PAGE_PATHS.adjustments);
               // Store the date to scroll to/highlight later if needed

@@ -11,10 +11,20 @@ interface PlannerTableProps {
   goals?: Array<{ name: string; value: number }>;
   onNavigateToAdjustments?: (date: string) => void; // Callback to navigate to adjustments page
   currency?: string; // Optional, defaults to 'USD'
+  /** 0 = Sunday … 6 = Saturday; matches General settings “Start on Day of Week” */
+  weekStartDay?: number;
+}
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+function weekStartDayLabel(weekStartDay: number): string {
+  if (weekStartDay >= 0 && weekStartDay <= 6) {
+    return WEEKDAY_NAMES[weekStartDay];
+  }
+  return WEEKDAY_NAMES[0];
 }
 
 const COLUMN_TOOLTIPS: Record<string, string> = {
-  'Date': 'The date that marks the start of each week in the projection (default: Sunday)',
   'Income': 'Total recurring income for this week, calculated from recurring transactions or budgets categorized as Income. Ensure income categories, e.g., Salary, have been designated as Income category types.',
   'Debt': 'Total debt payments for this week, including loan payments, credit card payments, and other debt obligations. Debt payments are typically reflected as positive value transactions in liability accounts, but are negative cashflow events, and should be categorized as such.',
   'Non-Discretionary': 'Bills, necessities, and non-negotiable costs of services. These are expenses you must pay, such as rent, utilities, insurance, and subscriptions, for which the costs are typically fixed or pre-determined.',
@@ -141,7 +151,8 @@ function DetailTable({ details, columnName, currency = 'USD' }: DetailTableProps
   );
 }
 
-export function PlannerTable({ weeks, bufferValue, startingBalance, goals = [], onNavigateToAdjustments, currency = 'USD' }: PlannerTableProps) {
+export function PlannerTable({ weeks, bufferValue, startingBalance, goals = [], onNavigateToAdjustments, currency = 'USD', weekStartDay = 0 }: PlannerTableProps) {
+  const dateColumnTooltip = `The date that marks the start of each week in the projection (week starts on ${weekStartDayLabel(weekStartDay)})`;
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<'balance' | 'spending'>('balance');
   const [lineVisibility, setLineVisibility] = useState({
@@ -234,6 +245,16 @@ export function PlannerTable({ weeks, bufferValue, startingBalance, goals = [], 
     const dayStr = date.getDate().toString().padStart(2, "0");
     const monthStr = date.toLocaleDateString("en-US", { month: "short" });
     return `${dayStr}-${monthStr}`;
+  };
+
+  /** e.g. Thu Apr 9 — used when the row is expanded for detail view */
+  const formatDateWithWeekday = (dateStr: string): string => {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
+    const weekday = date.toLocaleDateString('en-US', { weekday: 'short' });
+    const monthShort = date.toLocaleDateString('en-US', { month: 'short' });
+    const dayNum = date.getDate();
+    return `${weekday} ${monthShort} ${dayNum}`;
   };
 
   const getYear = (dateStr: string): number => {
@@ -673,7 +694,7 @@ export function PlannerTable({ weeks, bufferValue, startingBalance, goals = [], 
                 {hasExpandedRows ? '▼▼' : '▶▶'}
               </button>
             </th>
-            <th title={COLUMN_TOOLTIPS['Date']}>Date</th>
+            <th title={dateColumnTooltip}>Date</th>
             <th title={COLUMN_TOOLTIPS['Income']}>Income</th>
             <th title={COLUMN_TOOLTIPS['Debt']}>Debt</th>
             <th title={COLUMN_TOOLTIPS['Non-Discretionary']}>Non-Discretionary</th>
@@ -738,7 +759,9 @@ export function PlannerTable({ weeks, bufferValue, startingBalance, goals = [], 
                 >
                   <span className="expand-icon">{isExpanded ? '▼' : '▶'}</span>
                 </td>
-                <td className="date-cell">{formatDate(week.date)}</td>
+                <td className="date-cell">
+                  {isExpanded ? formatDateWithWeekday(week.date) : formatDate(week.date)}
+                </td>
                 <td className={`${getCellClassName(week.income)} detail-column`}>
                   <div className="cell-value">{formatCurrency(week.income)}</div>
                   <div className={`column-details ${isExpanded && incomeDetails.length > 0 ? 'visible' : ''}`}>
