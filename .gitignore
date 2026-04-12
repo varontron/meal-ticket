@@ -105,6 +105,7 @@ coverage/
 # Credentials (keep example files)
 credentials.json
 token.json
+*.pem
 *.key
 !*.example
 !*.sample
