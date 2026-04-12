@@ -6,6 +6,8 @@ A React + TypeScript webapp and Chrome extension for visualizing your Lunch Mone
 
 - **Weekly Planner View**: See 75 weeks of projected income and expenses
 - **Recurring Items Integration**: Automatically pulls recurring income and expenses from Lunch Money
+- **Starting balance & double-count prevention**: **Starting balance** is **what’s in the accounts now**: Plaid cash/depository balances plus manual cash assets (no separate transaction fetch for the baseline). **Cleared** recurring matches (on/before today) are **struck through** in week detail and **omitted** from weekly totals so they aren’t double-counted against those balances.
+- **Optional default API key**: For local development, you can set `VITE_LUNCHMONEY_API_KEY` in `.env.local`; it is used only when the browser has no saved API key (saved Settings key still wins).
 - **Category Type Detection**: Automatically categorizes expenses as Income, Debt, Non-Discretionary, or Discretionary based on category descriptions
 - **Adjustments**: Manually adjust weekly projections
 - **Running Calculations**: Track Budgeted Net, Balance, Float Min, and Min values
@@ -33,7 +35,7 @@ A React + TypeScript webapp and Chrome extension for visualizing your Lunch Mone
 
 4. Open your browser to the URL shown (typically http://localhost:5173)
 
-5. Enter your Lunch Money API key in the configuration screen
+5. **API key**: Enter your Lunch Money API key in Settings, or copy `.env.example` to `.env.local`, set `VITE_LUNCHMONEY_API_KEY`, restart the dev server, and load the app with no key saved in the browser (see **Configuration**).
 
 ### Building
 
@@ -67,15 +69,15 @@ The built files will be in the `dist` directory.
    - "Discretionary" → Discretionary expenses (only if not Non-Discretionary)
 3. **Week Generation**: Creates 75 weekly periods starting from the current week (Sunday-based)
 4. **Calculations**: For each week:
-   - Sums income and expenses by type
+   - Sums income and expenses by type (recurring rows whose matched bank txn is **already cleared** in accounts are listed but **excluded** from these sums)
    - Calculates Budgeted (Income - Expense)
    - Tracks running totals (Budgeted Net, Balance, Float Min, Min)
-5. **Display**: Renders a table with all calculated values
+5. **Display**: Renders a table with all calculated values; expanded rows can show **cleared** recurring lines with **strikethrough**
 
 ## Configuration
 
-- **API Key**: Stored in browser localStorage
-- **Starting Balance**: Configurable starting balance for calculations
+- **API Key**: Stored in browser `localStorage` under `lunchmoney_api_key`. If none is saved, the app can read **`VITE_LUNCHMONEY_API_KEY`** from the environment (Vite embeds it at dev/build time). Restart the dev server after changing `.env.local`.
+- **Starting Balance**: On each full data load, computed from Lunch Money **Plaid cash/depository** and **manual cash assets** (filtered to open, non-excluded accounts) only. You can override the displayed starting balance in Settings.
 - **Adjustments**: Per-week adjustments stored in localStorage
 
 ## Development

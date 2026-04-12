@@ -2,7 +2,7 @@ import type { WeekData, TransactionDetail } from '../types/planner';
 import type { RecurringItem } from '../types/recurring';
 import type { CategoryType } from '../types/category';
 import { getCategoryType } from './categoryMapper';
-import { parseDate, isDateInWeek } from './dateUtils';
+import { parseDate, isDateInWeek, formatDate } from './dateUtils';
 import type { Category } from '../types/category';
 import type { BudgetExpectedTransaction } from './budgetUtils';
 import type { Asset } from '../types/asset';
@@ -44,6 +44,24 @@ export interface CalculationOptions {
   useBudgets?: boolean;
   useRecurring?: boolean;
   budgetOverridesRecurring?: boolean; // If true, budgets override recurring; if false, recurring overrides budgets
+}
+
+/** YYYY-MM-DD prefix for API date strings. */
+function dateKeyOnly(isoOrDate: string): string {
+  return isoOrDate.length >= 10 ? isoOrDate.slice(0, 10) : isoOrDate;
+}
+
+/** Cleared activity: matched txn date or occurrence key is on/before today (in account balances). */
+function occurrenceClearedInBalances(item: RecurringItem, dateStr: string): boolean {
+  const summaries = item.occurrences[dateStr];
+  if (!Array.isArray(summaries) || summaries.length === 0) return false;
+
+  const todayStr = formatDate(new Date());
+
+  return summaries.some((s) => {
+    const summaryDate = dateKeyOnly(s.date);
+    return summaryDate <= todayStr || dateStr <= todayStr;
+  });
 }
 
 /**
@@ -129,29 +147,33 @@ export function calculatePlannerData(
             const type = item.categoryType;
             const categoryName = categoryId ? (categoryNameMap.get(categoryId) || 'Unknown') : 'Uncategorized';
             const accountName = item.asset_id ? (assetNameMap.get(item.asset_id) || `Account ${item.asset_id}`) : 'N/A';
+            const alreadyAccountedInBalance = occurrenceClearedInBalances(item, dateStr);
             const detail: TransactionDetail = {
               payee: item.payee || 'N/A',
               category: categoryName,
               account: accountName,
               amount: Math.abs(amount),
               source: 'recurring',
+              alreadyAccountedInBalance,
             };
+
+            const countTowardWeek = !alreadyAccountedInBalance;
 
             switch (type) {
               case 'Income':
-                income += Math.abs(amount);
+                if (countTowardWeek) income += Math.abs(amount);
                 incomeDetails.push(detail);
                 break;
               case 'Debt':
-                debt += Math.abs(amount);
+                if (countTowardWeek) debt += Math.abs(amount);
                 debtDetails.push(detail);
                 break;
               case 'Non-Discretionary':
-                nonDiscretionary += Math.abs(amount);
+                if (countTowardWeek) nonDiscretionary += Math.abs(amount);
                 nonDiscretionaryDetails.push(detail);
                 break;
               case 'Discretionary':
-                discretionary += Math.abs(amount);
+                if (countTowardWeek) discretionary += Math.abs(amount);
                 discretionaryDetails.push(detail);
                 break;
             }
@@ -237,33 +259,37 @@ export function calculatePlannerData(
               const type = item.categoryType;
               const categoryName = categoryId ? (categoryNameMap.get(categoryId) || 'Unknown') : 'Uncategorized';
               const accountName = item.asset_id ? (assetNameMap.get(item.asset_id) || `Account ${item.asset_id}`) : 'N/A';
+              const alreadyAccountedInBalance = occurrenceClearedInBalances(item, dateStr);
               const detail: TransactionDetail = {
                 payee: item.payee || 'N/A',
                 category: categoryName,
                 account: accountName,
                 amount: Math.abs(amount),
                 source: 'recurring',
+                alreadyAccountedInBalance,
               };
+
+              const countTowardWeek = !alreadyAccountedInBalance;
 
               switch (type) {
                 case 'Income':
                   // Income amounts are typically negative in API (outflow), make positive
-                  income += Math.abs(amount);
+                  if (countTowardWeek) income += Math.abs(amount);
                   incomeDetails.push(detail);
                   break;
                 case 'Debt':
                   // Debt payments are positive in API
-                  debt += Math.abs(amount);
+                  if (countTowardWeek) debt += Math.abs(amount);
                   debtDetails.push(detail);
                   break;
                 case 'Non-Discretionary':
                   // Expenses are positive in API
-                  nonDiscretionary += Math.abs(amount);
+                  if (countTowardWeek) nonDiscretionary += Math.abs(amount);
                   nonDiscretionaryDetails.push(detail);
                   break;
                 case 'Discretionary':
                   // Expenses are positive in API
-                  discretionary += Math.abs(amount);
+                  if (countTowardWeek) discretionary += Math.abs(amount);
                   discretionaryDetails.push(detail);
                   break;
               }
@@ -387,22 +413,22 @@ export function calculatePlannerData(
         week.discretionaryDetails.filter(d => d.source === 'recurring').length;
     }, 0);
     
-    // Calculate totals by type
+    // Calculate totals by type (amounts counted toward weekly projection only; strikethrough rows omitted)
     const recurringIncome = weekData.reduce((sum, week) => {
       return sum + week.incomeDetails
-        .filter(d => d.source === 'recurring')
+        .filter(d => d.source === 'recurring' && !d.alreadyAccountedInBalance)
         .reduce((weekSum, d) => weekSum + d.amount, 0);
     }, 0);
     
     const recurringExpenses = weekData.reduce((sum, week) => {
       return sum + 
-        week.debtDetails.filter(d => d.source === 'recurring').reduce((weekSum, d) => weekSum + d.amount, 0) +
-        week.nonDiscretionaryDetails.filter(d => d.source === 'recurring').reduce((weekSum, d) => weekSum + d.amount, 0) +
-        week.discretionaryDetails.filter(d => d.source === 'recurring').reduce((weekSum, d) => weekSum + d.amount, 0);
+        week.debtDetails.filter(d => d.source === 'recurring' && !d.alreadyAccountedInBalance).reduce((weekSum, d) => weekSum + d.amount, 0) +
+        week.nonDiscretionaryDetails.filter(d => d.source === 'recurring' && !d.alreadyAccountedInBalance).reduce((weekSum, d) => weekSum + d.amount, 0) +
+        week.discretionaryDetails.filter(d => d.source === 'recurring' && !d.alreadyAccountedInBalance).reduce((weekSum, d) => weekSum + d.amount, 0);
     }, 0);
     
     console.log(`[Recurring] Added ${totalRecurringDetails} recurring transactions to planner across ${weekData.length} weeks`);
-    console.log(`[Recurring] Total recurring income: $${recurringIncome.toFixed(2)}, Total recurring expenses: $${recurringExpenses.toFixed(2)}`);
+    console.log(`[Recurring] Total recurring income (toward weeks): $${recurringIncome.toFixed(2)}, Total recurring expenses (toward weeks): $${recurringExpenses.toFixed(2)}`);
     
     if (totalRecurringDetails === 0 && recurringItems.length > 0) {
       console.warn(`[Recurring] WARNING: ${recurringItems.length} recurring items were found but NONE were added to detail arrays`);

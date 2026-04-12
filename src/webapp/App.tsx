@@ -33,6 +33,18 @@ const PAGE_PATHS: Record<Page, string> = {
   about: '/about',
 };
 
+function filterDepositoryPlaidAccounts(plaidAccounts: any[]): any[] {
+  return plaidAccounts.filter((account) => {
+    const isDepository = account.type === 'cash' || account.type === 'depository';
+    const statusLower = account.status?.toLowerCase() || '';
+    const excludedStatuses = ['inactive', 'closed', 'error', 'not found', 'not supported', 'relink'];
+    const isNotExcluded = !excludedStatuses.includes(statusLower);
+    const isNotOld =
+      !account.name?.toLowerCase().includes('(old)') && !account.name?.toLowerCase().includes(' old');
+    return isDepository && isNotExcluded && isNotOld;
+  });
+}
+
 function normalizePathname(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/';
 }
@@ -63,7 +75,13 @@ function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const [apiKey, setApiKey] = useState<string>(() => {
-    return localStorage.getItem(API_KEY_STORAGE_KEY) || '';
+    const stored = localStorage.getItem(API_KEY_STORAGE_KEY);
+    if (stored) return stored;
+    const envKey = import.meta.env.VITE_LUNCHMONEY_API_KEY as string | undefined;
+    if (envKey && envKey !== 'your_api_key_here' && envKey.trim()) {
+      return envKey.trim();
+    }
+    return '';
   });
   const [weeks, setWeeks] = useState<WeekData[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -218,19 +236,11 @@ function App() {
     };
   }, [apiKey, weeks.length]);
 
-  const calculateCashBalance = async (plaidAccounts: any[] = [], api?: any, assets: Asset[] = []): Promise<number> => {
-    // Filter plaid accounts: cash or depository type (Plaid uses "cash" for depository accounts)
-    const depositoryAccounts = plaidAccounts.filter(account => {
-      // For Plaid accounts, depository accounts have type === 'cash'
-      const isDepository = account.type === 'cash' || account.type === 'depository';
-      // Exclude accounts that are explicitly inactive, closed, or in error states (case-insensitive)
-      const statusLower = account.status?.toLowerCase() || '';
-      const excludedStatuses = ['inactive', 'closed', 'error', 'not found', 'not supported', 'relink'];
-      const isNotExcluded = !excludedStatuses.includes(statusLower);
-      // Also exclude accounts with "Old" in the name as a backup
-      const isNotOld = !account.name?.toLowerCase().includes('(old)') && !account.name?.toLowerCase().includes(' old');
-      return isDepository && isNotExcluded && isNotOld;
-    });
+  const calculateCashBalance = async (
+    plaidAccounts: any[] = [],
+    assets: Asset[] = []
+  ): Promise<number> => {
+    const depositoryAccounts = filterDepositoryPlaidAccounts(plaidAccounts);
 
     // Sum plaid account balances
     const accountBalanceTotal = depositoryAccounts.reduce((sum, account) => {
@@ -269,41 +279,11 @@ function App() {
       return sum + balance;
     }, 0);
 
-    // Calculate future transactions total if API is provided
-    let futureTransactionsTotal = 0;
-    if (api && depositoryAccounts.length > 0) {
-      const today = new Date();
-      const todayStr = today.toISOString().split('T')[0];
-      // Get transactions 90 days in the future
-      const futureDate = new Date(today);
-      futureDate.setDate(futureDate.getDate() + 90);
-      const futureDateStr = futureDate.toISOString().split('T')[0];
-
-      const accountIds = depositoryAccounts.map(acc => acc.id).filter(id => id != null);
-
-      if (accountIds.length > 0) {
-        try {
-          const transactions = await api.getTransactions(todayStr, futureDateStr, accountIds);
-
-          futureTransactionsTotal = transactions.reduce((sum: number, transaction: any) => {
-            // Use to_base if available, otherwise parse amount
-            let amount = 0;
-            if (transaction.to_base !== null && transaction.to_base !== undefined) {
-              amount = transaction.to_base;
-            } else if (transaction.amount) {
-              amount = parseFloat(transaction.amount) || 0;
-            }
-            return sum + amount;
-          }, 0);
-        } catch (err) {
-          console.error('Error fetching future transactions:', err);
-        }
-      }
-    }
-
-    const total = accountBalanceTotal + assetBalanceTotal + futureTransactionsTotal;
-    console.log(`Cash balance: $${total.toFixed(2)} (${depositoryAccounts.length} accounts, ${cashAssets.length} assets, ${futureTransactionsTotal !== 0 ? 'with' : 'no'} future transactions)`);
-    return total;
+    const cashBalance = accountBalanceTotal + assetBalanceTotal;
+    console.log(
+      `Cash balance: $${cashBalance.toFixed(2)} (${depositoryAccounts.length} Plaid accounts, ${cashAssets.length} manual assets)`
+    );
+    return cashBalance;
   };
 
 
@@ -366,8 +346,8 @@ function App() {
       // Store categories in state
       setCategories(fetchedCategories);
 
-      // Reset starting balance from all cash accounts (Plaid + Assets) on reload (including future transactions)
-      const cashBalance = await calculateCashBalance(plaidAccounts || [], api, assets || []);
+      // Reset starting balance from cash accounts (Plaid + Assets) only
+      const cashBalance = await calculateCashBalance(plaidAccounts || [], assets || []);
       setStartingBalance(cashBalance);
       localStorage.setItem(STARTING_BALANCE_KEY, cashBalance.toString());
 
@@ -793,7 +773,7 @@ function App() {
                       color: '#24292e'
                     }}
                   >
-                    Your starting balance is the amount in your Cash and Depository accounts when Meal Ticket begins projecting. By default, this is automatically calculated from your <a href="https://lunchmoney.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Lunch Money</a> accounts, but you can override it here to set a custom starting point. This balance is used as the baseline for all future cash flow projections.
+                    Your starting balance is <strong>what&apos;s in your accounts now</strong>—Cash and Depository balances from <a href="https://lunchmoney.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Lunch Money</a> plus manual cash assets (future-dated txn amounts are not added). You can override it here. This balance is the baseline for all cash flow projections.
                   </div>
                 )}
                 <p style={{ fontSize: '0.9em', color: '#666', margin: '0 0 15px 0' }}>Default value is derived from Cash and Depository accounts, but may be overridden locally</p>
@@ -1133,6 +1113,7 @@ function App() {
             <ul style={{ lineHeight: '2' }}>
               <li><a href="#getting-started" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Getting Started</a></li>
               <li><a href="#terms" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Terms & Definitions</a></li>
+              <li><a href="#starting-balance-recurring" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Starting Balance & Recurring Detail</a></li>
               <li><a href="#features" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Features</a></li>
               <li><a href="#tips" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Tips & Best Practices</a></li>
               <li><a href="#how-to" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>How-To Guides</a></li>
@@ -1143,7 +1124,7 @@ function App() {
               <h3>Initial Setup</h3>
               <ol>
                 <li><strong>Get your Lunch Money API Key:</strong> Navigate to <a href="https://my.lunchmoney.app/developers" target="_blank" rel="noopener noreferrer" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Lunch Money Developers</a> and create an API key.</li>
-                <li><strong>Enter your API Key:</strong> Go to Settings and paste your API key in the "Lunch Money API Key" field.</li>
+                <li><strong>Enter your API Key:</strong> Go to Settings and paste your API key in the "Lunch Money API Key" field, or set <code style={{ backgroundColor: '#f6f8fa', padding: '2px 6px', borderRadius: '3px' }}>VITE_LUNCHMONEY_API_KEY</code> in a <code style={{ backgroundColor: '#f6f8fa', padding: '2px 6px', borderRadius: '3px' }}>.env.local</code> file for local development (used only when no key is saved in the browser; restart the dev server after changing env vars).</li>
                 <li><strong>Save & Load Data:</strong> Click "Save & Load Data" to fetch your financial data from Lunch Money.</li>
                 <li><strong>Configure Categories:</strong> In Settings, categorize your transactions as Income, Debt, Non-Discretionary, or Discretionary.</li>
                 <li><strong>Set Your Goals:</strong> Define financial goals (like Buffer amount) that will appear as horizontal lines on your projections.</li>
@@ -1160,22 +1141,22 @@ function App() {
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>The date that marks the start of each week in the projection (default: Sunday).</dd>
 
                 <dt><strong>Income</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Total recurring income for this week, calculated from recurring transactions or budgets categorized as Income. Ensure income categories, e.g., Salary, have been designated as Income category types.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Total recurring income for this week, calculated from recurring transactions or budgets categorized as Income. If the linked bank txn <strong>already cleared</strong> (on/before today), the row still appears when expanded but does not add to this column total (see <a href="#starting-balance-recurring" style={{ color: '#0366d6', textDecoration: 'none' }} onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'} onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}>Starting Balance &amp; Recurring Detail</a>). Ensure income categories, e.g., Salary, have been designated as Income category types.</dd>
 
                 <dt><strong>Debt</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Total debt payments for this week, including loan payments, credit card payments, and other debt obligations. Debt payments are typically reflected as positive value transactions in liability accounts, but are negative cashflow events, and should be categorized as such.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Total debt payments for this week, including loan payments, credit card payments, and other debt obligations. Recurring rows whose matched txn <strong>already cleared</strong> are listed in the detail view but excluded from this total. Debt payments are typically reflected as positive value transactions in liability accounts, but are negative cashflow events, and should be categorized as such.</dd>
 
                 <dt><strong>Non-Discretionary</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Bills, necessities, and non-negotiable costs of services. These are expenses you must pay, such as rent, utilities, insurance, and subscriptions, for which the costs are typically fixed or pre-determined.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Bills, necessities, and non-negotiable costs of services. Recurring rows whose matched txn <strong>already cleared</strong> appear in the detail table but do not add to this total.</dd>
 
                 <dt><strong>Discretionary</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Optional spending or negotiable amounts. These are expenses you can control or reduce, such as dining out, entertainment, shopping, and hobbies.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Optional spending or negotiable amounts. Recurring rows whose matched txn <strong>already cleared</strong> appear in the detail table but do not add to this total.</dd>
 
                 <dt><strong>Expense</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>The sum of Non-Discretionary + Discretionary + Debt for this week.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>The sum of Non-Discretionary + Discretionary + Debt for this week (excluding recurring amounts whose linked bank txn has <strong>already cleared</strong>).</dd>
 
                 <dt><strong>Budgeted</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Income - Expense. This is the projected net cash flow for this week (positive means money coming in, negative means money going out).</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Income - Expense. This is the projected net cash flow for this week (positive means money coming in, negative means money going out), after excluding recurring items whose linked txn already cleared.</dd>
 
                 <dt><strong>Budgeted To Date</strong></dt>
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Cumulative sum of all Budgeted values from the start date to this week. This shows your running total of projected cash flow.</dd>
@@ -1187,7 +1168,7 @@ function App() {
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Budgeted + Adjustment. This is the weekly net cash flow for this week after accounting for manual adjustments.</dd>
 
                 <dt><strong>Balance</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Last week Balance + Adjusted Net. This is your projected account balance at the end of this week.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Last week Balance + Adjusted Net. This is your projected account balance at the end of this week. Adjusted Net uses weekly Income and Expense, so it does not double-count cash whose bank txn <strong>already cleared</strong> before the projection started (already in account balances).</dd>
 
                 <dt><strong>Balance-Buffer</strong></dt>
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Balance minus the buffer amount. This shows how much you have above your minimum comfortable balance (Buffer goal).</dd>
@@ -1214,7 +1195,7 @@ function App() {
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Monthly, weekly, or yearly budget amounts from Lunch Money. Budgets are pro-rated by week based on their granularity (weekly budgets appear as-is, monthly budgets are divided by ~4.33 weeks, yearly budgets by ~52 weeks).</dd>
 
                 <dt><strong>Recurring Transactions</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Recurring transactions from Lunch Money that occur on specific dates. These represent actual cash flow events, like a loan payment on the 15th of each month.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Recurring items from Lunch Money with expected dates (<strong>Rcr</strong> in detail tables). They can appear alongside budgets depending on your source priority in Settings.</dd>
               </dl>
 
               <h3>Other Terms</h3>
@@ -1223,7 +1204,7 @@ function App() {
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Your minimum comfortable balance buffer. This is the amount you want to keep in your account as a safety cushion. The Balance-Buffer column shows how much you have above this buffer.</dd>
 
                 <dt><strong>Starting Balance</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>The amount in your Cash and Depository accounts when Meal Ticket begins projecting. By default, this is automatically calculated from your Lunch Money accounts, but you can override it in Settings.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>The baseline before week-by-week projections: <strong>what&apos;s in the accounts now</strong>—Plaid <strong>cash/depository</strong> balances (excluding inactive/closed/problem accounts) plus <strong>manual cash assets</strong>. You can override the displayed starting balance in Settings.</dd>
 
                 <dt><strong>Goals</strong></dt>
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Financial targets you set, such as emergency fund amounts or savings goals. Goals with names and values appear as horizontal orange lines on the cash flow visualization.</dd>
@@ -1231,6 +1212,26 @@ function App() {
                 <dt><strong>Adjustments</strong></dt>
                 <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Manual changes to your projections to account for one-time expenses, income changes, or other financial events not captured in your recurring transactions or budgets.</dd>
               </dl>
+            </section>
+
+            <section id="starting-balance-recurring" style={{ marginTop: '40px' }}>
+              <h2>Starting Balance & Recurring Detail</h2>
+
+              <p>
+                <strong>Starting balance</strong> is <strong>balances only</strong>: Plaid cash/depository account figures plus manual cash-type assets—i.e. what&apos;s already in the accounts. Meal Ticket does <strong>not</strong> run a separate bank-transaction fetch to inflate or adjust that number.
+              </p>
+
+              <p>
+                Lunch Money&apos;s <strong>recurring items</strong> API supplies projected amounts and, when possible, <strong>matched bank transactions</strong> per occurrence. If a match <strong>already cleared</strong> (on or before today), counting it again in the week&apos;s totals would double-count cash that is already in your balances. Those lines use <strong>strikethrough</strong> and are <strong>excluded</strong> from weekly column totals and balance for that week.
+              </p>
+
+              <p>
+                <strong>Weekly totals:</strong> Struck-through lines are visible for context (payee, category, <strong>Rcr</strong>) but their amounts are not added to Income, Debt, Non-Discretionary, Discretionary, Expense, Budgeted, Adjusted Net, or Balance. All other recurring lines <strong>do</strong> add to those totals. Budget-vs-recurring priority for a category is unchanged.
+              </p>
+
+              <p style={{ fontSize: '0.95em', color: '#444' }}>
+                If a cleared line should be struck through but isn&apos;t, Lunch Money may not have attached a summarized transaction yet. If you disagree with the starting balance, use the override in Settings.
+              </p>
             </section>
 
             <section id="features" style={{ marginTop: '40px' }}>
@@ -1255,13 +1256,13 @@ function App() {
               <p>Add one-time adjustments to fine-tune your projections. Adjustments can be positive (income) or negative (expenses) and can be associated with specific categories. Use adjustments to model scenarios without disrupting your carefully planned budget structure.</p>
 
               <h3>Detail Views</h3>
-              <p>Expand any week row (or all rows) to see a detailed breakdown of transactions for each column. This shows you exactly which transactions contribute to each column's total, including their source (Budget, Recurring, or Adjustment).</p>
+              <p>Expand any week row (or all rows) to see a detailed breakdown of transactions for each column. This shows payee, category, amount, and source (Bgt = Budget, Rcr = Recurring, Adj = Adjustment). <strong>Cleared</strong> recurring matches use <strong>strikethrough</strong> and do not add to column totals.</p>
 
               <h3>Visualization Chart</h3>
               <p>The interactive chart shows your projected balance over time, with goal lines displayed as horizontal orange lines. You can hover over data points to see detailed information, and the chart automatically scales to show your data clearly.</p>
 
               <h3>Week Start Day Configuration</h3>
-              <p>Choose which day of the week your planner weeks start on (Sunday through Saturday). This affects how weeks are calculated and displayed.</p>
+              <p>Choose on which day of the week your planner weeks start (Sunday through Saturday). This affects how balances are calculated and displayed. For example, if Thursday is payday, select <strong>Thursday</strong>. Then your balance will more accurately reflect the income and expenses for the weekly period betwen paychecks. If you were to choose Sunday, instead, in this case, and incurred large expenses on Tuesday, the projected balance would not reflect the lowest value of the week, which would occur on Wednesday. If your bank account balance is low to begin with, critical information could be obscured by this misleading balance.</p>
 
               <h3>Multiple Currencies</h3>
               <p>Meal Ticket automatically displays amounts using your Lunch Money account's primary currency symbol. All calculations and displays respect your currency settings.</p>
@@ -1314,6 +1315,7 @@ function App() {
               <ul>
                 <li>Check the Balance-Buffer column to see how much you have above your minimum buffer.</li>
                 <li>Use the detail view (expand week rows) to understand what's contributing to each column.</li>
+                <li>Struck-through recurring lines are for <strong>cleared</strong> matches already in account balances; column totals exclude them.</li>
                 <li>Look for weeks where Balance-Buffer goes negative—these indicate potential cash flow issues.</li>
                 <li>Review the visualization chart regularly to spot trends and patterns.</li>
               </ul>
@@ -1369,6 +1371,7 @@ function App() {
                 <li>Click the expand icon (▶) on the left side of the row to expand it.</li>
                 <li>You'll see detailed tables for each column showing individual transactions.</li>
                 <li>Each transaction shows: Payee, Category, Amount, and Source (Bgt = Budget, Rcr = Recurring, Adj = Adjustment).</li>
+                <li>Recurring rows with <strong>strikethrough</strong> mean the linked bank txn <strong>already cleared</strong>; amounts in those rows do not add to the parent column total.</li>
                 <li>Click "Expand All" or "Collapse All" to expand or collapse all rows at once.</li>
               </ol>
 
@@ -1459,13 +1462,23 @@ function App() {
               >
                 Settings
               </Link>
-              {' '}and enter your Lunch Money API key. That is the main setup page for connecting your data,
+              {' '}and enter your Lunch Money API key (or use <code style={{ backgroundColor: '#f6f8fa', padding: '2px 6px', borderRadius: '3px' }}>VITE_LUNCHMONEY_API_KEY</code> in <code style={{ backgroundColor: '#f6f8fa', padding: '2px 6px', borderRadius: '3px' }}>.env.local</code> when no key is saved—see{' '}
+              <Link
+                to={PAGE_PATHS.help}
+                style={{ color: '#0366d6', textDecoration: 'none' }}
+                onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'}
+                onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}
+              >
+                Help &amp; Documentation
+              </Link>
+              ). That is the main setup page for connecting your data,
               configuring categories, setting goals, and preparing Meal Ticket for use.
             </p>
 
             <h2>Features</h2>
             <ul>
               <li><strong>Cash Flow Projections:</strong> See your projected balance up to 75 weeks in advance</li>
+              <li><strong>Starting balance &amp; recurring alignment:</strong> Starting balance is <strong>account balances only</strong>. <strong>Cleared</strong> recurring matches show strikethrough in week detail and are omitted from weekly totals so the rollforward does not double-count cash already in balances</li>
               <li><strong>Multiple Data Sources:</strong> Use budgets and/or recurring transactions to generate projections. Budgets are pro-rated by week based on their granularity (weekly, monthly, or yearly)</li>
               <li><strong>Flexible Prioritization:</strong> Configure which data source takes precedence when both are available</li>
               <li><strong>Goal Tracking:</strong> Set financial goals and see them visualized as horizontal lines on your projections</li>

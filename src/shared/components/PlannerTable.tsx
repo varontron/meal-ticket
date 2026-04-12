@@ -35,6 +35,23 @@ interface TableRow {
   year?: number;
 }
 
+function detailColumnTintKey(columnName: string): string {
+  switch (columnName) {
+    case 'Income':
+      return 'income';
+    case 'Debt':
+      return 'debt';
+    case 'Non-Discretionary':
+      return 'non-discretionary';
+    case 'Discretionary':
+      return 'discretionary';
+    case 'Adjustment':
+      return 'adjustment';
+    default:
+      return 'income';
+  }
+}
+
 interface DetailTableProps {
   details: TransactionDetail[];
   columnName: string;
@@ -85,8 +102,10 @@ function DetailTable({ details, columnName, currency = 'USD' }: DetailTableProps
     return null;
   }
 
+  const tintKey = detailColumnTintKey(columnName);
+
   return (
-    <div className="column-detail-table">
+    <div className={`column-detail-table column-detail--${tintKey}`}>
       <table className="detail-table">
         <thead>
           <tr>
@@ -99,7 +118,10 @@ function DetailTable({ details, columnName, currency = 'USD' }: DetailTableProps
         </thead>
         <tbody>
           {details.map((detail, index) => (
-            <tr key={index}>
+            <tr
+              key={index}
+              className={detail.alreadyAccountedInBalance ? 'detail-row--already-in-balance' : undefined}
+            >
               <td>{detail.payee}</td>
               <td>{detail.category}</td>
               <td className={detail.amount >= 0 ? 'positive' : 'negative'}>

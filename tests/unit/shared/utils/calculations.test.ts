@@ -398,4 +398,75 @@ describe('calculations', () => {
     expect(result[0].min).toBeGreaterThanOrEqual(result[1].min);
     expect(result[1].min).toBeLessThanOrEqual(result[0].balance);
   });
+
+  it('marks recurring details alreadyAccountedInBalance for past cleared matched txs', () => {
+    const weeks = [
+      {
+        start: new Date('2024-01-07'),
+        end: new Date('2024-01-13'),
+        date: '2024-01-07',
+      },
+    ];
+
+    const recurringItems: RecurringItem[] = [
+      {
+        id: 1,
+        start_date: null,
+        end_date: null,
+        payee: 'PSN',
+        currency: 'USD',
+        created_by: 1,
+        created_at: '',
+        updated_at: '',
+        billing_date: '2024-01-01',
+        original_name: null,
+        description: null,
+        plaid_account_id: null,
+        asset_id: null,
+        source: 'manual',
+        amount: '70.00',
+        notes: null,
+        category_id: 2,
+        category_group_id: null,
+        is_income: false,
+        exclude_from_totals: false,
+        granularity: 'month',
+        quantity: null,
+        occurrences: {
+          '2024-01-08': [
+            {
+              id: 424242,
+              date: '2024-01-08',
+              amount: '70.00',
+              currency: 'USD',
+              payee: 'PSN',
+              category_id: 2,
+              recurring_id: 1,
+              to_base: 70,
+            },
+          ],
+        },
+        transactions_within_range: [],
+        missing_dates_within_range: [],
+        date: '2024-01-07',
+        to_base: 70,
+      },
+    ];
+
+    const result = calculatePlannerData(
+      weeks,
+      recurringItems,
+      mockCategories,
+      0,
+      {},
+      2000,
+      [],
+      {
+        useRecurring: true,
+      }
+    );
+
+    const nd = result[0].nonDiscretionaryDetails.find((d) => d.source === 'recurring');
+    expect(nd?.alreadyAccountedInBalance).toBe(true);
+  });
 });

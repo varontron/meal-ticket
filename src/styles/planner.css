@@ -351,7 +351,7 @@
   padding: 0;
   border-top: none;
   margin-top: 0;
-  background-color: #fff;
+  background-color: transparent;
   max-height: 0;
   overflow: hidden;
   opacity: 0;
@@ -368,8 +368,10 @@
 
 .column-detail-table {
   width: 100%;
-  overflow-x: auto;
   max-width: 100%;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  overflow-x: auto;
 }
 
 .detail-table {
@@ -426,6 +428,11 @@
   background-color: #f9f9f9;
 }
 
+.detail-table tbody tr.detail-row--already-in-balance td {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
 .detail-table td.positive {
   color: #000 !important;
 }
@@ -447,4 +454,66 @@
 /* Ensure detail columns maintain proper alignment */
 .planner-table tbody tr.expanded-row td.detail-column {
   border-bottom: 1px solid #ddd;
+}
+
+/*
+ * Detail tables: tints on header + every body row (single-row tables get row tint;
+ * multi-row alternates lighter first, then light). Planner cells stay neutral.
+ */
+.column-detail-table.column-detail--income {
+  --detail-header-bg: #d8e8de;
+  --detail-row-light: #e9f2ec;
+  --detail-row-lighter: #f1f7f3;
+}
+.column-detail-table.column-detail--debt {
+  --detail-header-bg: #e2c6d0;
+  --detail-row-light: #f4eaee;
+  --detail-row-lighter: #fbf4f7;
+}
+.column-detail-table.column-detail--non-discretionary {
+  --detail-header-bg: #cfc3e2;
+  --detail-row-light: #eae4f2;
+  --detail-row-lighter: #f3f0f8;
+}
+.column-detail-table.column-detail--discretionary {
+  --detail-header-bg: #d5e0e8;
+  --detail-row-light: #e7eef3;
+  --detail-row-lighter: #eff4f8;
+}
+.column-detail-table.column-detail--adjustment {
+  --detail-header-bg: #e2ddd2;
+  --detail-row-light: #f2efe8;
+  --detail-row-lighter: #f8f6f1;
+}
+
+.column-detail-table .detail-table {
+  background-color: transparent;
+}
+
+.column-detail-table .detail-table thead {
+  background-color: var(--detail-header-bg);
+}
+
+.column-detail-table .detail-table tbody tr:nth-child(odd) {
+  background-color: var(--detail-row-lighter);
+}
+
+.column-detail-table .detail-table tbody tr:nth-child(even) {
+  background-color: var(--detail-row-light);
+}
+
+.column-detail-table .detail-table tbody tr:nth-child(odd):hover {
+  background-color: color-mix(in srgb, var(--detail-row-lighter) 88%, #000);
+}
+
+.column-detail-table .detail-table tbody tr:nth-child(even):hover {
+  background-color: color-mix(in srgb, var(--detail-row-light) 88%, #000);
+}
+
+.column-detail-table .detail-table th {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.column-detail-table .detail-table td {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }

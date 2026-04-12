@@ -5,6 +5,8 @@ export interface TransactionDetail {
   amount: number;
   source: 'recurring' | 'budget' | 'adjustment';
   note?: string;
+  /** Matched bank txn cleared on/before today — already embedded in account balances; struck through and omitted from week totals. */
+  alreadyAccountedInBalance?: boolean;
 }
 
 export interface WeekData {
