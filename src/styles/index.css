@@ -1,0 +1,53 @@
+@import url('https://fonts.googleapis.com/css2?family=Inconsolata:wght@400;500;600;700&display=swap');
+
+:root {
+  font-family: 'Avenir', 'Avenir Next', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color: #213547;
+  background-color: #ffffff;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Apply Inconsolata font to numbers */
+input[type="number"],
+input[type="number"]::placeholder,
+.currency-symbol,
+.sign-toggle {
+  font-family: 'Inconsolata', monospace;
+}
+
+/* Apply Inconsolata to table cells containing numbers */
+.planner-table td:not(.date-cell):not(.year-divider-cell),
+.planner-table td.positive,
+.planner-table td.negative,
+.planner-table td.negative-dark,
+.planner-table td.negative-light,
+.adjustments-table td:has(input[type="number"]),
+.adjustments-table td:has(.currency-symbol),
+.adjustments-table td:has(.sign-toggle) {
+  font-family: 'Inconsolata', monospace;
+}
+
+/* Summary values use Inconsolata */
+.summary-value {
+  font-family: 'Inconsolata', monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+#root {
+  width: 100%;
+  min-height: 100vh;
+}

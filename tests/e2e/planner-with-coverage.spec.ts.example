@@ -1,0 +1,47 @@
+import { test, expect } from '@playwright/test';
+import { collectCoverage } from './coverage-helper';
+
+/**
+ * Example E2E test with coverage collection
+ * 
+ * To use coverage collection in your E2E tests:
+ * 1. Import the collectCoverage helper
+ * 2. Start coverage before your test actions
+ * 3. Stop coverage after your test completes
+ * 
+ * Coverage data will be saved to coverage/e2e/ directory
+ */
+test.describe('Planner Table with Coverage', () => {
+  test.beforeEach(async ({ page }) => {
+    // Set a test API key (use a real one for actual testing, or mock the API)
+    await page.goto('/');
+    const apiKey = process.env.TEST_API_KEY || 'test-key';
+    await page.evaluate((key) => {
+      localStorage.setItem('lunchmoney_api_key', key);
+    }, apiKey);
+    await page.reload();
+  });
+
+  test('should display planner table when API key is configured', async ({ page }) => {
+    // Start collecting coverage
+    const coverage = await collectCoverage(page, 'planner-table-display');
+    
+    await page.goto('/');
+    
+    // Wait for data to load (or error if API key is invalid)
+    await page.waitForTimeout(2000);
+    
+    // Check if planner table exists (may show error if API key invalid)
+    const plannerTable = page.locator('.planner-table, [data-testid="planner-table"]').first();
+    const errorMessage = page.locator('.error, [data-testid="error"]').first();
+    
+    // Either table should be visible OR error should be visible
+    const hasTable = await plannerTable.isVisible().catch(() => false);
+    const hasError = await errorMessage.isVisible().catch(() => false);
+    
+    expect(hasTable || hasError).toBe(true);
+    
+    // Stop collecting coverage
+    await coverage.stop();
+  });
+});
