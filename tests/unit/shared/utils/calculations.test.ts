@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { calculatePlannerData } from '../../../../src/shared/utils/calculations';
+import { calculatePlannerData, recurringAmountInBase } from '../../../../src/shared/utils/calculations';
 import type { RecurringItem } from '../../../../src/shared/types/recurring';
 import type { Category } from '../../../../src/shared/types/category';
 import type { BudgetExpectedTransaction } from '../../../../src/shared/utils/budgetUtils';
@@ -468,5 +468,19 @@ describe('calculations', () => {
 
     const nd = result[0].nonDiscretionaryDetails.find((d) => d.source === 'recurring');
     expect(nd?.alreadyAccountedInBalance).toBe(true);
+  });
+  describe('recurringAmountInBase', () => {
+    it('uses the primary-currency amount when Lunch Money provides one', () => {
+      expect(recurringAmountInBase({ amount: '30.0000', to_base: 25.5 })).toBe(25.5);
+    });
+
+    it('falls back to the native amount when to_base is missing or zero', () => {
+      expect(recurringAmountInBase({ amount: '20.00', to_base: 0 })).toBe(20);
+      expect(recurringAmountInBase({ amount: '20.00', to_base: undefined as unknown as number })).toBe(20);
+    });
+
+    it('returns 0 for unparseable input', () => {
+      expect(recurringAmountInBase({ amount: 'abc', to_base: NaN })).toBe(0);
+    });
   });
 });

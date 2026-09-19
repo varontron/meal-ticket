@@ -1,4 +1,4 @@
-import type { Budget } from '../types/budget';
+import type { Budget, BudgetData } from '../types/budget';
 import type { Category } from '../types/category';
 import { parseDate, getWeekStartDate, formatDate } from './dateUtils';
 import type { CategoryType } from '../types/category';
@@ -15,6 +15,163 @@ export interface BudgetExpectedTransaction {
   payee: string;
   source: 'budget';
   budget_id: number; // category_id of the budget
+}
+
+/**
+ * Options for preparing raw Lunch Money budgets before projecting them.
+ */
+export interface PrepareBudgetsOptions {
+  /** The day the projection is made. Defaults to now. */
+  today?: Date;
+  /** Last day the planner covers. Months up to and including this one can receive carried-forward budgets. */
+  horizonEnd: Date;
+  /**
+   * For the month in progress, project only what is left of the budget (budget minus activity so far)
+   * instead of the full amount. The activity is already reflected in account balances, so counting the
+   * full budget again would double count it. Defaults to true.
+   */
+  useRemainingForCurrentPeriod?: boolean;
+  /**
+   * Lunch Money only stores a budget for a month once it has been set for that month. For later months
+   * with no budget, reuse the most recent month that has one. Defaults to true.
+   */
+  carryForward?: boolean;
+}
+
+function monthKeyOf(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function hasBudgetAmount(data: BudgetData | undefined): boolean {
+  return !!data && data.budget_to_base !== null && data.budget_to_base !== undefined;
+}
+
+/**
+ * Prepare monthly budgets for projection without mutating the input:
+ *
+ * 1. Carry forward: months after the latest budgeted month, up to the planner horizon, reuse that
+ *    month's budget. Carried entries are flagged `is_automated: true`.
+ * 2. Current month remainder: the month containing `today` keeps only `budget - activity so far`,
+ *    never below zero. Income activity is reported by Lunch Money as negative spending.
+ *    Months before the current one are zeroed, since they are entirely in the account balances.
+ * 3. Partial last month: the planner's final month is scaled to the share of its days the planner covers.
+ *
+ * Carry forward always uses the original budget, never the reduced current-month remainder.
+ * Budgets with a non-monthly granularity are returned unchanged.
+ */
+export function prepareBudgetsForProjection(
+  budgets: Budget[],
+  options: PrepareBudgetsOptions
+): Budget[] {
+  const today = options.today ?? new Date();
+  const useRemaining = options.useRemainingForCurrentPeriod ?? true;
+  const carryForward = options.carryForward ?? true;
+  const currentMonth = monthKeyOf(today);
+  const horizonMonth = monthKeyOf(options.horizonEnd);
+
+  return budgets.map(budget => {
+    const granularity = budget.config?.granularity || 'monthly';
+    if (granularity !== 'monthly' || !budget.data || typeof budget.data !== 'object') {
+      return budget;
+    }
+
+    // Index existing entries by YYYY-MM, remembering the original key so it is preserved on output
+    const byMonth = new Map<string, { key: string; data: BudgetData }>();
+    Object.entries(budget.data).forEach(([key, data]) => {
+      if (!data || typeof data !== 'object') return;
+      const month = key.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(month)) {
+        byMonth.set(month, { key, data: { ...data } });
+      }
+    });
+
+    if (carryForward) {
+      const budgetedMonths = [...byMonth.keys()]
+        .filter(m => hasBudgetAmount(byMonth.get(m)?.data) && m <= horizonMonth)
+        .sort();
+
+      if (budgetedMonths.length > 0) {
+        // Walk month by month from the earliest budgeted month to the horizon, so gaps are filled too.
+        // Copies are taken here, before the current-month reduction below, so the original amount is carried.
+        let [year, month] = budgetedMonths[0].split('-').map(Number);
+        let lastKnown: BudgetData = { ...byMonth.get(budgetedMonths[0])!.data };
+
+        for (;;) {
+          month += 1;
+          if (month > 12) {
+            month = 1;
+            year += 1;
+          }
+          const m = `${year}-${String(month).padStart(2, '0')}`;
+          if (m > horizonMonth) break;
+
+          const existing = byMonth.get(m);
+          if (existing && hasBudgetAmount(existing.data)) {
+            lastKnown = { ...existing.data };
+            continue;
+          }
+          // Never invent budgets for months that are already over
+          if (m < currentMonth) continue;
+
+          byMonth.set(m, {
+            key: existing?.key ?? `${m}-01`,
+            data: {
+              budget_amount: lastKnown.budget_amount,
+              budget_currency: lastKnown.budget_currency,
+              budget_to_base: lastKnown.budget_to_base,
+              spending_to_base: existing?.data.spending_to_base ?? 0,
+              num_transactions: existing?.data.num_transactions ?? 0,
+              is_automated: true,
+            },
+          });
+        }
+      }
+    }
+
+    if (useRemaining) {
+      // Months that are already over are fully reflected in account balances: nothing left to project.
+      // (The planner's first week can still overlap the previous month in the first days of a month.)
+      byMonth.forEach((entry, m) => {
+        if (m < currentMonth && hasBudgetAmount(entry.data)) {
+          entry.data = { ...entry.data, budget_to_base: 0 };
+        }
+      });
+
+      const current = byMonth.get(currentMonth);
+      if (current && hasBudgetAmount(current.data)) {
+        const budgeted = Math.abs(current.data.budget_to_base as number);
+        const activity = Number(current.data.spending_to_base) || 0;
+        // Expenses: positive spending consumes the budget. Income: negative spending is money received.
+        const used = budget.is_income ? Math.max(0, -activity) : Math.max(0, activity);
+        current.data = {
+          ...current.data,
+          budget_to_base: Math.max(0, budgeted - used),
+        };
+      }
+    }
+
+    // The planner usually stops part-way through its last month. Only the covered share of that month's
+    // budget belongs in the projection, otherwise a whole month is squeezed into the last few weeks.
+    if (horizonMonth > currentMonth) {
+      const last = byMonth.get(horizonMonth);
+      if (last && hasBudgetAmount(last.data)) {
+        const daysInMonth = new Date(options.horizonEnd.getFullYear(), options.horizonEnd.getMonth() + 1, 0).getDate();
+        const coveredShare = Math.min(1, options.horizonEnd.getDate() / daysInMonth);
+        last.data = {
+          ...last.data,
+          budget_to_base: (last.data.budget_to_base as number) * coveredShare,
+        };
+      }
+    }
+
+    const data: Record<string, BudgetData> = {};
+    [...byMonth.keys()].sort().forEach(m => {
+      const entry = byMonth.get(m)!;
+      data[entry.key] = entry.data;
+    });
+
+    return { ...budget, data };
+  });
 }
 
 /**

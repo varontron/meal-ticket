@@ -10,7 +10,7 @@ import type { Category } from '../shared/types/category';
 import type { Goal } from '../shared/types/goal';
 import type { WeekData } from '../shared/types/planner';
 import type { RecurringItem } from '../shared/types/recurring';
-import { deriveExpectedTransactionsFromBudgets } from '../shared/utils/budgetUtils';
+import { deriveExpectedTransactionsFromBudgets, prepareBudgetsForProjection } from '../shared/utils/budgetUtils';
 import { calculatePlannerData, type CalculationOptions } from '../shared/utils/calculations';
 import { generateWeekPeriods } from '../shared/utils/dateUtils';
 import './App.css';
@@ -356,7 +356,11 @@ function App() {
       const weekDates = weekPeriods.map(wp => wp.date);
       const budgetExpectedTransactions = sourceOrder.includes('budgets') && budgetsArray.length > 0
         ? deriveExpectedTransactionsFromBudgets(
-            budgetsArray,
+            // Use what is left of this month's budgets and carry the latest budgets into unbudgeted future months
+            prepareBudgetsForProjection(budgetsArray, {
+              today: new Date(),
+              horizonEnd: weekPeriods[weekPeriods.length - 1].end,
+            }),
             fetchedCategories,
             weekPeriods[0].start,
             weekPeriods[weekPeriods.length - 1].end,
@@ -465,7 +469,11 @@ function App() {
 
       const budgetExpectedTransactions = sourceOrder.includes('budgets') && budgetsArray.length > 0
         ? deriveExpectedTransactionsFromBudgets(
-            budgetsArray,
+            // Use what is left of this month's budgets and carry the latest budgets into unbudgeted future months
+            prepareBudgetsForProjection(budgetsArray, {
+              today: new Date(),
+              horizonEnd: weekPeriods[weekPeriods.length - 1].end,
+            }),
             fetchedCategories,
             weekPeriods[0].start,
             weekPeriods[weekPeriods.length - 1].end,
@@ -1192,10 +1200,10 @@ function App() {
               <h3>Data Sources</h3>
               <dl style={{ marginLeft: '20px' }}>
                 <dt><strong>Budgets</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Monthly, weekly, or yearly budget amounts from Lunch Money. Budgets are pro-rated by week based on their granularity (weekly budgets appear as-is, monthly budgets are divided by ~4.33 weeks, yearly budgets by ~52 weeks).</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Monthly, weekly, or yearly budget amounts from Lunch Money. Budgets are pro-rated by week based on their granularity (weekly budgets appear as-is, monthly and yearly budgets are split evenly across the planner weeks they overlap). For the month in progress, only what is left of each monthly budget (budget minus activity so far, never below zero) is projected, because the activity is already in your account balances. Lunch Money only stores a budget for a month once it has been set, so later months with no budget reuse the most recent budgeted month.</dd>
 
                 <dt><strong>Recurring Transactions</strong></dt>
-                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Recurring items from Lunch Money with expected dates (<strong>Rcr</strong> in detail tables). They can appear alongside budgets depending on your source priority in Settings.</dd>
+                <dd style={{ marginBottom: '15px', marginLeft: '20px' }}>Recurring items from Lunch Money with expected dates (<strong>Rcr</strong> in detail tables). They can appear alongside budgets depending on your source priority in Settings. Amounts in another currency are shown converted to your primary currency, using the converted value Lunch Money provides.</dd>
               </dl>
 
               <h3>Other Terms</h3>
