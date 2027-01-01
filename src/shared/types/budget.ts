@@ -17,6 +17,8 @@ export interface BudgetConfig {
 export interface Budget {
   category_id: number;
   category_name: string;
+  /** True for income categories. Lunch Money reports income activity as negative spending. */
+  is_income?: boolean;
   exclude_from_budget: boolean;
   data: Record<string, BudgetData>; // Key is date in YYYY-MM-DD format
   config: BudgetConfig | null;

@@ -65,6 +65,20 @@ function occurrenceClearedInBalances(item: RecurringItem, dateStr: string): bool
 }
 
 /**
+ * Amount of a recurring item in the account's primary currency.
+ * Lunch Money returns `amount` in the item's own currency and `to_base` already converted.
+ * Budgets, balances and totals are all in the primary currency, so `to_base` is used when present.
+ */
+export function recurringAmountInBase(item: Pick<RecurringItem, 'amount' | 'to_base'>): number {
+  const base = Number(item.to_base);
+  if (Number.isFinite(base) && base !== 0) {
+    return base;
+  }
+  const native = parseFloat(item.amount);
+  return Number.isFinite(native) ? native : 0;
+}
+
+/**
  * Calculate planner data for all weeks
  */
 export function calculatePlannerData(
@@ -143,7 +157,7 @@ export function calculatePlannerData(
           const occurrenceDate = parseDate(dateStr);
           if (isDateInWeek(occurrenceDate, week.start)) {
             const categoryId = item.category_id;
-            const amount = parseFloat(item.amount);
+            const amount = recurringAmountInBase(item);
             const type = item.categoryType;
             const categoryName = categoryId ? (categoryNameMap.get(categoryId) || 'Unknown') : 'Uncategorized';
             const accountName = item.asset_id ? (assetNameMap.get(item.asset_id) || `Account ${item.asset_id}`) : 'N/A';
@@ -255,7 +269,7 @@ export function calculatePlannerData(
             const shouldUse = !processedCategories.has(categoryId || -1);
             
             if (shouldUse) {
-              const amount = parseFloat(item.amount);
+              const amount = recurringAmountInBase(item);
               const type = item.categoryType;
               const categoryName = categoryId ? (categoryNameMap.get(categoryId) || 'Unknown') : 'Uncategorized';
               const accountName = item.asset_id ? (assetNameMap.get(item.asset_id) || `Account ${item.asset_id}`) : 'N/A';
