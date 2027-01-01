@@ -23,23 +23,84 @@ export interface BudgetExpectedTransaction {
 export interface PrepareBudgetsOptions {
   /** The day the projection is made. Defaults to now. */
   today?: Date;
-  /** Last day the planner covers. Months up to and including this one can receive carried-forward budgets. */
+  /** Last day the planner covers. Periods up to and including the one containing this day can receive carried-forward budgets. */
   horizonEnd: Date;
   /**
-   * For the month in progress, project only what is left of the budget (budget minus activity so far)
-   * instead of the full amount. The activity is already reflected in account balances, so counting the
-   * full budget again would double count it. Defaults to true.
+   * For the period in progress (week, month or year, depending on the budget), project only what is left
+   * of the budget (budget minus activity so far) instead of the full amount. The activity is already
+   * reflected in account balances, so counting the full budget again would double count it. Defaults to true.
    */
   useRemainingForCurrentPeriod?: boolean;
   /**
-   * Lunch Money only stores a budget for a month once it has been set for that month. For later months
-   * with no budget, reuse the most recent month that has one. Defaults to true.
+   * Lunch Money only stores a budget for a period once it has been set for that period. For later periods
+   * with no budget, reuse the most recent period that has one. Defaults to true.
    */
   carryForward?: boolean;
 }
 
-function monthKeyOf(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+type BudgetGranularity = 'weekly' | 'monthly' | 'yearly';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function toGranularity(value: string | undefined): BudgetGranularity | null {
+  const granularity = value || 'monthly';
+  return granularity === 'weekly' || granularity === 'monthly' || granularity === 'yearly' ? granularity : null;
+}
+
+/**
+ * Start of the budget period containing `date`. Uses the same conventions as
+ * deriveExpectedTransactionsFromBudgets: weeks start on Sunday, months on the 1st, years on 1 January.
+ */
+function periodStartForDate(date: Date, granularity: BudgetGranularity): Date {
+  if (granularity === 'weekly') {
+    return getWeekStartDate(new Date(date.getFullYear(), date.getMonth(), date.getDate()));
+  }
+  if (granularity === 'yearly') {
+    return new Date(date.getFullYear(), 0, 1);
+  }
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+/** Start of the period a Lunch Money budget data key refers to, or null if the key is not recognised. */
+function periodStartForKey(key: string, granularity: BudgetGranularity): Date | null {
+  let date: Date;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+    date = parseDate(key);
+  } else if (granularity === 'monthly' && /^\d{4}-\d{2}$/.test(key)) {
+    date = parseDate(`${key}-01`);
+  } else if (granularity === 'yearly' && /^\d{4}$/.test(key)) {
+    date = parseDate(`${key}-01-01`);
+  } else {
+    return null;
+  }
+  return isNaN(date.getTime()) ? null : periodStartForDate(date, granularity);
+}
+
+function nextPeriodStart(start: Date, granularity: BudgetGranularity): Date {
+  if (granularity === 'weekly') {
+    return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+  }
+  if (granularity === 'yearly') {
+    return new Date(start.getFullYear() + 1, 0, 1);
+  }
+  return new Date(start.getFullYear(), start.getMonth() + 1, 1);
+}
+
+function periodEnd(start: Date, granularity: BudgetGranularity): Date {
+  if (granularity === 'weekly') {
+    return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  }
+  if (granularity === 'yearly') {
+    return new Date(start.getFullYear(), 11, 31);
+  }
+  return new Date(start.getFullYear(), start.getMonth() + 1, 0);
+}
+
+/** Calendar days from `from` to `to`, both included. Rounded so daylight saving changes do not matter. */
+function daysInclusive(from: Date, to: Date): number {
+  const start = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const end = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.round((end.getTime() - start.getTime()) / DAY_MS) + 1;
 }
 
 function hasBudgetAmount(data: BudgetData | undefined): boolean {
@@ -47,17 +108,18 @@ function hasBudgetAmount(data: BudgetData | undefined): boolean {
 }
 
 /**
- * Prepare monthly budgets for projection without mutating the input:
+ * Prepare weekly, monthly and yearly budgets for projection without mutating the input.
+ * "Period" below means the budget's own granularity (week, month or year):
  *
- * 1. Carry forward: months after the latest budgeted month, up to the planner horizon, reuse that
- *    month's budget. Carried entries are flagged `is_automated: true`.
- * 2. Current month remainder: the month containing `today` keeps only `budget - activity so far`,
+ * 1. Carry forward: periods after the latest budgeted period, up to the planner horizon, reuse that
+ *    period's budget. Carried entries are flagged `is_automated: true`.
+ * 2. Current period remainder: the period containing `today` keeps only `budget - activity so far`,
  *    never below zero. Income activity is reported by Lunch Money as negative spending.
- *    Months before the current one are zeroed, since they are entirely in the account balances.
- * 3. Partial last month: the planner's final month is scaled to the share of its days the planner covers.
+ *    Earlier periods are zeroed, since they are entirely in the account balances.
+ * 3. Partial last period: the planner's final period is scaled to the share of its days the planner covers.
  *
- * Carry forward always uses the original budget, never the reduced current-month remainder.
- * Budgets with a non-monthly granularity are returned unchanged.
+ * Carry forward always uses the original budget, never the reduced current-period remainder.
+ * Budgets with an unrecognised granularity are returned unchanged.
  */
 export function prepareBudgetsForProjection(
   budgets: Budget[],
@@ -66,55 +128,54 @@ export function prepareBudgetsForProjection(
   const today = options.today ?? new Date();
   const useRemaining = options.useRemainingForCurrentPeriod ?? true;
   const carryForward = options.carryForward ?? true;
-  const currentMonth = monthKeyOf(today);
-  const horizonMonth = monthKeyOf(options.horizonEnd);
 
   return budgets.map(budget => {
-    const granularity = budget.config?.granularity || 'monthly';
-    if (granularity !== 'monthly' || !budget.data || typeof budget.data !== 'object') {
+    const granularity = toGranularity(budget.config?.granularity);
+    if (!granularity || !budget.data || typeof budget.data !== 'object') {
       return budget;
     }
 
-    // Index existing entries by YYYY-MM, remembering the original key so it is preserved on output
-    const byMonth = new Map<string, { key: string; data: BudgetData }>();
+    // Periods are identified by their start date (YYYY-MM-DD), which sorts chronologically as a string
+    const currentPeriod = formatDate(periodStartForDate(today, granularity));
+    const horizonStart = periodStartForDate(options.horizonEnd, granularity);
+    const horizonPeriod = formatDate(horizonStart);
+
+    // Index existing entries by period, remembering the original key so it is preserved on output
+    const byPeriod = new Map<string, { key: string; data: BudgetData }>();
     Object.entries(budget.data).forEach(([key, data]) => {
       if (!data || typeof data !== 'object') return;
-      const month = key.slice(0, 7);
-      if (/^\d{4}-\d{2}$/.test(month)) {
-        byMonth.set(month, { key, data: { ...data } });
+      const start = periodStartForKey(key, granularity);
+      if (start) {
+        byPeriod.set(formatDate(start), { key, data: { ...data } });
       }
     });
 
     if (carryForward) {
-      const budgetedMonths = [...byMonth.keys()]
-        .filter(m => hasBudgetAmount(byMonth.get(m)?.data) && m <= horizonMonth)
+      const budgetedPeriods = [...byPeriod.keys()]
+        .filter(p => hasBudgetAmount(byPeriod.get(p)?.data) && p <= horizonPeriod)
         .sort();
 
-      if (budgetedMonths.length > 0) {
-        // Walk month by month from the earliest budgeted month to the horizon, so gaps are filled too.
-        // Copies are taken here, before the current-month reduction below, so the original amount is carried.
-        let [year, month] = budgetedMonths[0].split('-').map(Number);
-        let lastKnown: BudgetData = { ...byMonth.get(budgetedMonths[0])!.data };
+      if (budgetedPeriods.length > 0) {
+        // Walk period by period from the earliest budgeted period to the horizon, so gaps are filled too.
+        // Copies are taken here, before the current-period reduction below, so the original amount is carried.
+        let start = parseDate(budgetedPeriods[0]);
+        let lastKnown: BudgetData = { ...byPeriod.get(budgetedPeriods[0])!.data };
 
         for (;;) {
-          month += 1;
-          if (month > 12) {
-            month = 1;
-            year += 1;
-          }
-          const m = `${year}-${String(month).padStart(2, '0')}`;
-          if (m > horizonMonth) break;
+          start = nextPeriodStart(start, granularity);
+          const p = formatDate(start);
+          if (p > horizonPeriod) break;
 
-          const existing = byMonth.get(m);
+          const existing = byPeriod.get(p);
           if (existing && hasBudgetAmount(existing.data)) {
             lastKnown = { ...existing.data };
             continue;
           }
-          // Never invent budgets for months that are already over
-          if (m < currentMonth) continue;
+          // Never invent budgets for periods that are already over
+          if (p < currentPeriod) continue;
 
-          byMonth.set(m, {
-            key: existing?.key ?? `${m}-01`,
+          byPeriod.set(p, {
+            key: existing?.key ?? p,
             data: {
               budget_amount: lastKnown.budget_amount,
               budget_currency: lastKnown.budget_currency,
@@ -129,15 +190,15 @@ export function prepareBudgetsForProjection(
     }
 
     if (useRemaining) {
-      // Months that are already over are fully reflected in account balances: nothing left to project.
-      // (The planner's first week can still overlap the previous month in the first days of a month.)
-      byMonth.forEach((entry, m) => {
-        if (m < currentMonth && hasBudgetAmount(entry.data)) {
+      // Periods that are already over are fully reflected in account balances: nothing left to project.
+      // (The planner's first week can still overlap the previous period in its first days.)
+      byPeriod.forEach((entry, p) => {
+        if (p < currentPeriod && hasBudgetAmount(entry.data)) {
           entry.data = { ...entry.data, budget_to_base: 0 };
         }
       });
 
-      const current = byMonth.get(currentMonth);
+      const current = byPeriod.get(currentPeriod);
       if (current && hasBudgetAmount(current.data)) {
         const budgeted = Math.abs(current.data.budget_to_base as number);
         const activity = Number(current.data.spending_to_base) || 0;
@@ -150,13 +211,15 @@ export function prepareBudgetsForProjection(
       }
     }
 
-    // The planner usually stops part-way through its last month. Only the covered share of that month's
-    // budget belongs in the projection, otherwise a whole month is squeezed into the last few weeks.
-    if (horizonMonth > currentMonth) {
-      const last = byMonth.get(horizonMonth);
+    // The planner usually stops part-way through its last period. Only the covered share of that period's
+    // budget belongs in the projection, otherwise a whole period is squeezed into the last few weeks.
+    if (horizonPeriod > currentPeriod) {
+      const last = byPeriod.get(horizonPeriod);
       if (last && hasBudgetAmount(last.data)) {
-        const daysInMonth = new Date(options.horizonEnd.getFullYear(), options.horizonEnd.getMonth() + 1, 0).getDate();
-        const coveredShare = Math.min(1, options.horizonEnd.getDate() / daysInMonth);
+        const coveredShare = Math.min(
+          1,
+          daysInclusive(horizonStart, options.horizonEnd) / daysInclusive(horizonStart, periodEnd(horizonStart, granularity))
+        );
         last.data = {
           ...last.data,
           budget_to_base: (last.data.budget_to_base as number) * coveredShare,
@@ -165,8 +228,8 @@ export function prepareBudgetsForProjection(
     }
 
     const data: Record<string, BudgetData> = {};
-    [...byMonth.keys()].sort().forEach(m => {
-      const entry = byMonth.get(m)!;
+    [...byPeriod.keys()].sort().forEach(p => {
+      const entry = byPeriod.get(p)!;
       data[entry.key] = entry.data;
     });
 
@@ -177,7 +240,7 @@ export function prepareBudgetsForProjection(
 /**
  * Convert budgets into expected transactions for cash flow projections
  * Supports budgets with different granularities (weekly, monthly, yearly):
- * - Weekly budgets: amount is used directly per week
+ * - Weekly budgets: amount is used for the planner week it falls in (split if it spans two planner weeks)
  * - Monthly budgets: amount is distributed evenly across weeks in that month
  * - Yearly budgets: amount is distributed evenly across weeks in that year
  * @param budgets Array of budgets from Lunch Money
@@ -359,14 +422,10 @@ export function deriveExpectedTransactionsFromBudgets(
           // Calculate weekly amount based on granularity
           // Budget amounts are stored as positive values in Lunch Money
           // We'll use the absolute value and let the calculation logic handle the sign based on category type
-          let weeklyAmount: number;
-          if (granularity === 'weekly') {
-            // Weekly budgets: use the amount directly (it's already per week)
-            weeklyAmount = Math.abs(budgetData.budget_to_base);
-          } else {
-            // Monthly/yearly budgets: divide evenly across weeks in that period
-            weeklyAmount = Math.abs(budgetData.budget_to_base) / weeks.length;
-          }
+          // Divide evenly across the planner weeks the period overlaps. For a weekly budget this is one
+          // week when the planner also starts weeks on Sunday; with another start day a budget week
+          // overlaps two planner weeks and is split between them instead of being counted twice.
+          const weeklyAmount = Math.abs(budgetData.budget_to_base) / weeks.length;
 
           // Create expected transactions for each week
           // Store amount as positive - the calculation logic will handle categorization

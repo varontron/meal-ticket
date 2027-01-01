@@ -76,16 +76,20 @@ The built files will be in the `dist` directory.
 
 ### How budgets are projected
 
-Lunch Money only stores a budget for a month once it has been set for that month, and its budget
-figures ignore what has already happened. Before projecting, monthly budgets are adjusted
-(`prepareBudgetsForProjection` in `src/shared/utils/budgetUtils.ts`):
+Lunch Money only stores a budget for a period once it has been set for that period, and its budget
+figures ignore what has already happened. Before projecting, budgets are adjusted per period of their
+own granularity (week, month or year; `prepareBudgetsForProjection` in `src/shared/utils/budgetUtils.ts`):
 
-- **Month in progress:** only what is left is projected (budget minus activity so far, never below
+- **Period in progress:** only what is left is projected (budget minus activity so far, never below
   zero; for income, expected minus received). That activity is already in the account balances, so
-  projecting the full budget would count it twice. Months that are already over contribute nothing.
-- **Future months with no budget:** reuse the most recent budgeted month. Lunch Money's API does not
+  projecting the full budget would count it twice. Periods that are already over contribute nothing.
+- **Future periods with no budget:** reuse the most recent budgeted period. Lunch Money's API does not
   expose budget presets, so the latest real budget is the best available source.
-- **Last planner month:** scaled to the share of its days the planner covers.
+- **Last planner period:** scaled to the share of its days the planner covers.
+
+Weekly budgets follow Lunch Money's Sunday-to-Saturday weeks; if the planner starts weeks on another
+day, a budget week is split between the two planner weeks it overlaps. Yearly budgets are treated as
+calendar years (January to December).
 
 Recurring items are projected in the account's primary currency, using the `to_base` value Lunch
 Money returns, so they are comparable with budgets and balances.

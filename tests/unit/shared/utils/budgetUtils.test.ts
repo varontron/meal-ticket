@@ -349,16 +349,108 @@ describe('prepareBudgetsForProjection', () => {
     expect(result.data['2027-02-01'].budget_to_base).toBe(200);
   });
 
-  it('leaves non-monthly budgets and the input untouched', () => {
-    const weekly = makeBudget(
+  it('leaves budgets with an unrecognised granularity and the input untouched', () => {
+    const other = makeBudget(
       { '2026-09-13': entry(50, 40) },
-      { config: { quantity: 1, granularity: 'weekly', anchor_date: null, auto_suggest: 'fixed' } }
+      { config: { quantity: 1, granularity: 'quarterly', anchor_date: null, auto_suggest: 'fixed' } }
     );
     const monthly = makeBudget({ '2026-09-01': entry(400, 150) });
-    const result = prepareBudgetsForProjection([weekly, monthly], { today, horizonEnd });
-    expect(result[0]).toBe(weekly);
+    const result = prepareBudgetsForProjection([other, monthly], { today, horizonEnd });
+    expect(result[0]).toBe(other);
     expect(monthly.data['2026-09-01'].budget_to_base).toBe(400);
     expect(Object.keys(monthly.data)).toEqual(['2026-09-01']);
+  });
+
+  describe('weekly budgets', () => {
+    const weeklyConfig = { config: { quantity: 1, granularity: 'weekly', anchor_date: null, auto_suggest: 'fixed' } };
+    // today is Saturday 19 Sep 2026, so the current budget week is Sunday 13 Sep to Saturday 19 Sep
+
+    it('projects only the unspent part of the current week and zeroes earlier weeks', () => {
+      const [result] = prepareBudgetsForProjection(
+        [makeBudget({ '2026-09-06': entry(50, 50), '2026-09-13': entry(50, 40) }, weeklyConfig)],
+        { today, horizonEnd, carryForward: false }
+      );
+      expect(result.data['2026-09-06'].budget_to_base).toBe(0);
+      expect(result.data['2026-09-13'].budget_to_base).toBeCloseTo(10);
+    });
+
+    it('carries the original weekly budget into later weeks up to the horizon', () => {
+      const [result] = prepareBudgetsForProjection(
+        [makeBudget({ '2026-09-13': entry(50, 40) }, weeklyConfig)],
+        { today, horizonEnd: new Date(2026, 9, 3) } // Saturday 3 Oct
+      );
+      expect(result.data['2026-09-13'].budget_to_base).toBeCloseTo(10);
+      expect(result.data['2026-09-20'].budget_to_base).toBe(50);
+      expect(result.data['2026-09-27'].budget_to_base).toBe(50);
+      expect(result.data['2026-09-27'].is_automated).toBe(true);
+      expect(result.data['2026-10-04']).toBeUndefined();
+    });
+
+    it('scales the final week to the days the planner covers', () => {
+      const [result] = prepareBudgetsForProjection(
+        [makeBudget({ '2026-09-13': entry(70) }, weeklyConfig)],
+        { today, horizonEnd: new Date(2026, 8, 29), useRemainingForCurrentPeriod: false } // Tuesday: 3 of 7 days
+      );
+      expect(result.data['2026-09-20'].budget_to_base).toBe(70);
+      expect(result.data['2026-09-27'].budget_to_base).toBeCloseTo(30);
+    });
+
+    it('splits a weekly budget across planner weeks that start on another day instead of counting it twice', () => {
+      const txs = deriveExpectedTransactionsFromBudgets(
+        [makeBudget({ '2026-09-13': entry(70) }, weeklyConfig)],
+        [],
+        new Date(2026, 8, 7),
+        new Date(2026, 8, 20),
+        ['2026-09-07', '2026-09-14'] // planner weeks start on Monday
+      );
+      expect(txs.map(t => t.amount)).toEqual([35, 35]);
+    });
+  });
+
+  describe('yearly budgets', () => {
+    const yearlyConfig = { config: { quantity: 1, granularity: 'yearly', anchor_date: null, auto_suggest: 'fixed' } };
+    const november = new Date(2026, 10, 10);
+
+    it('projects only the unspent part of the current year', () => {
+      const [result] = prepareBudgetsForProjection(
+        [makeBudget({ '2026-01-01': entry(1200, 1000) }, yearlyConfig)],
+        { today: november, horizonEnd: new Date(2026, 11, 31) }
+      );
+      expect(result.data['2026-01-01'].budget_to_base).toBeCloseTo(200);
+    });
+
+    it('carries the original amount into next year and scales it to the days the planner covers', () => {
+      const [result] = prepareBudgetsForProjection(
+        [makeBudget({ '2026-01-01': entry(1200, 1000) }, yearlyConfig)],
+        { today: november, horizonEnd: new Date(2027, 2, 31) } // 90 of 365 days of 2027
+      );
+      expect(result.data['2026-01-01'].budget_to_base).toBeCloseTo(200);
+      expect(result.data['2027-01-01'].budget_to_base).toBeCloseTo((1200 * 90) / 365);
+      expect(result.data['2027-01-01'].is_automated).toBe(true);
+    });
+
+    it('accepts YYYY keys and keeps them', () => {
+      const [result] = prepareBudgetsForProjection(
+        [makeBudget({ '2026': entry(1200, 300) }, yearlyConfig)],
+        { today: november, horizonEnd: new Date(2026, 11, 31) }
+      );
+      expect(Object.keys(result.data)).toEqual(['2026']);
+      expect(result.data['2026'].budget_to_base).toBeCloseTo(900);
+    });
+
+    it('feeds the projection: remainder this year, scaled share next year', () => {
+      const horizon = new Date(2027, 2, 31);
+      const prepared = prepareBudgetsForProjection(
+        [makeBudget({ '2026-01-01': entry(1200, 1000) }, yearlyConfig)],
+        { today: november, horizonEnd: horizon }
+      );
+      const weekDates: string[] = [];
+      for (let d = new Date(2026, 10, 8); d <= horizon; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)) {
+        weekDates.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+      }
+      const txs = deriveExpectedTransactionsFromBudgets(prepared, [], new Date(2026, 10, 8), horizon, weekDates);
+      expect(txs.reduce((sum, t) => sum + t.amount, 0)).toBeCloseTo(200 + (1200 * 90) / 365);
+    });
   });
 
   it('can be switched off entirely', () => {
