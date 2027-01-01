@@ -74,6 +74,26 @@ The built files will be in the `dist` directory.
    - Tracks running totals (Budgeted Net, Balance, Float Min, Min)
 5. **Display**: Renders a table with all calculated values; expanded rows can show **cleared** recurring lines with **strikethrough**
 
+### How budgets are projected
+
+Lunch Money only stores a budget for a period once it has been set for that period, and its budget
+figures ignore what has already happened. Before projecting, budgets are adjusted per period of their
+own granularity (week, month or year; `prepareBudgetsForProjection` in `src/shared/utils/budgetUtils.ts`):
+
+- **Period in progress:** only what is left is projected (budget minus activity so far, never below
+  zero; for income, expected minus received). That activity is already in the account balances, so
+  projecting the full budget would count it twice. Periods that are already over contribute nothing.
+- **Future periods with no budget:** reuse the most recent budgeted period. Lunch Money's API does not
+  expose budget presets, so the latest real budget is the best available source.
+- **Last planner period:** scaled to the share of its days the planner covers.
+
+Weekly budgets follow Lunch Money's Sunday-to-Saturday weeks; if the planner starts weeks on another
+day, a budget week is split between the two planner weeks it overlaps. Yearly budgets are treated as
+calendar years (January to December).
+
+Recurring items are projected in the account's primary currency, using the `to_base` value Lunch
+Money returns, so they are comparable with budgets and balances.
+
 ## Configuration
 
 - **API Key**: Stored in browser `localStorage` under `lunchmoney_api_key`. If none is saved, the app can read **`VITE_LUNCHMONEY_API_KEY`** from the environment (Vite embeds it at dev/build time). Restart the dev server after changing `.env.local`.
